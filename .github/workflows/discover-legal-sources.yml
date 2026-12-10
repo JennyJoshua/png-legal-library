@@ -17,9 +17,11 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   discover:
+    if: github.ref == 'refs/heads/main'
     name: Discover and Queue Legal Resources
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -29,6 +31,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: true
+
+      - name: Create isolated work branch
+        run: |
+          BRANCH="automation/legal-discovery-${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          echo "WORK_BRANCH=$BRANCH" >> "$GITHUB_ENV"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -48,7 +56,9 @@ jobs:
       - name: Validate legal registers and review queue
         run: python scripts/validate_documents.py
 
-      - name: Save updated review queue
+      - name: Propose updated review queue
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -56,10 +66,13 @@ jobs:
           git add data/legal-resource-review-queue.json
 
           if git diff --cached --quiet; then
-            echo "Review queue has no changes to commit."
+            echo "Review queue has no changes to propose."
           else
             git commit -m "Update discovered legal resource review queue"
-            git push origin HEAD:main
+            git push --set-upstream origin "$WORK_BRANCH"
+            gh pr create --base main --head "$WORK_BRANCH" \\
+              --title "Update discovered legal resource review queue" \\
+              --body "Automated discovery proposal. Newly discovered candidate resources are added to the human-review queue for review; this workflow does not publish legal content, write to main, merge, or deploy."
           fi
 
       - name: Upload discovery report
